@@ -952,6 +952,8 @@ fn main() {
     std::panic::set_hook(Box::new(|info| log_line(&format!("PANIC: {info}"))));
     log_line(&format!("inicio v{}", env!("CARGO_PKG_VERSION")));
     let result = tauri::Builder::default()
+        // Estado registrado antes das janelas: a tela pode chamar comandos antes do setup terminar.
+        .manage(AppState { store: Mutex::new(Store::default()), rt: Mutex::new(Runtime::default()) })
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_opener::init())
@@ -976,7 +978,9 @@ fn main() {
             save_store(&handle, &store);
             let count = store.water.bottles.len();
             let goal = store.settings.bottles_goal;
-            app.manage(AppState { store: Mutex::new(store), rt: Mutex::new(Runtime::default()) });
+            *app.state::<AppState>().store.lock().unwrap() = store;
+            emit_water(app.handle());
+            let _ = app.emit("sleep-changed", ());
 
             if let Some(w) = app.get_webview_window("main") {
                 keep_on_screen(&w);
