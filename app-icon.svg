@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <mask id="moon">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="490" cy="640" r="130" fill="#000"/>
+      <circle cx="545" cy="595" r="118" fill="#fff"/>
+    </mask>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="#111113"/>
+  <rect x="33.5" y="33.5" width="957" height="957" rx="218.5" fill="none" stroke="#26262B" stroke-width="3"/>
+  <path d="M512 168 C 470 230 262 450 262 620 A 250 250 0 0 0 762 620 C 762 450 554 230 512 168 Z" fill="#4C8DFF" mask="url(#moon)"/>
+</svg>

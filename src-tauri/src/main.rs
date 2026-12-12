@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Hábito: lembra de beber água (meta de garrafas configurável) e empurra para dormir no horário.
+//! Hábitos: lembra de beber água (meta de garrafas configurável) e empurra para dormir no horário.
 //! Todo o estado mora num único state.json na pasta de dados do app.
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
@@ -411,7 +411,7 @@ fn water_view(store: &Store, rt: &Runtime) -> WaterView {
 fn refresh_tray(app: &AppHandle, count: usize, goal: usize) {
     let label = format!("{count}/{goal}");
     if let Some(tray) = app.tray_by_id("tray") {
-        let _ = tray.set_tooltip(Some(format!("Hábito — água {label}")));
+        let _ = tray.set_tooltip(Some(format!("Hábitos — água {label}")));
     }
     if let Some(item) = app.try_state::<MenuItem<tauri::Wry>>() {
         let _ = item.set_text(format!("Tomei uma garrafa ({label})"));
@@ -980,7 +980,7 @@ fn main() {
             app.manage(drink.clone());
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip(format!("Hábito — água {count}/{goal}"))
+                .tooltip(format!("Hábitos — água {count}/{goal}"))
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {

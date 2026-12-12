@@ -1,4 +1,4 @@
-# Hábito
+# Hábitos
 
 App de bandeja para Windows (Tauri 2) que lembra de beber água e empurra para dormir no horário. Tema escuro, janela de 340x560.
 
@@ -40,7 +40,7 @@ Settings: `wake_time, water_end, bottles_goal, bottle_ml, sleep_current_target, 
 
 Eventos: `water-changed` (WaterView), `water-reminder` (contagem), `sleep-screen` (SleepScreen), `sleep-changed` (SleepView), `check-update`.
 
-Dados: `state.json` em `%APPDATA%\com.pedronly.habito`.
+Dados: `state.json` em `%APPDATA%\com.pedronly.habitos`.
 
 ## Desenvolvimento
 ```
@@ -57,13 +57,13 @@ cd src-tauri && cargo test
 
 ## Ligar a atualização automática (depois)
 Na 0.1.0 o atualizador está desligado: com a chave pública ainda como `TODO`, o app esconde "Verificar atualizações" da bandeja e `check_update` responde que não está configurado. Para ligar:
-1. `npx tauri signer generate -w ~/.tauri/habito.key` (guarde a chave privada e a senha).
+1. `npx tauri signer generate -w ~/.tauri/habitos.key` (guarde a chave privada e a senha).
 2. No repositório, crie os secrets `TAURI_SIGNING_PRIVATE_KEY` (conteúdo do arquivo) e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 3. Em `src-tauri/tauri.conf.json`: cole a chave pública em `plugins.updater.pubkey` e mude `bundle.createUpdaterArtifacts` para `true`.
 4. No workflow: descomente as duas variáveis `TAURI_SIGNING_*` e mude `includeUpdaterJson` para `true`.
 A partir daí cada Release publica o `latest.json` que o app consulta.
 
 ## Pendências
-- Ícones copiados do Anti TDAH; trocar pelos do Hábito.
+- Ícones copiados do Anti TDAH; trocar pelos do Hábitos.
 
 Fonte: Inter (SIL OFL 1.1), em `src/fonts`.
