@@ -1,0 +1,44 @@
+name: release
+
+# Publica uma versão quando uma tag v* é enviada (ex.: git tag v0.1.0 && git push origin v0.1.0).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm install
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Para ligar o atualizador, descomente (e crie os secrets no repositório):
+          # TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Hábito ${{ github.ref_name }}
+          releaseBody: Instalador para Windows. Baixe o arquivo .exe abaixo.
+          releaseDraft: false
+          prerelease: false
+          # Troque para true quando ligar o atualizador (veja o README).
+          includeUpdaterJson: false
+          args: --bundles nsis

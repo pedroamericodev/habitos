@@ -3,56 +3,361 @@
 <head>
 <meta charset="utf-8">
 <title>Hábito</title>
-<style>
-  body { font: 14px system-ui, sans-serif; margin: 16px; background: #111113; color: #EDEDEF; }
-  button, input { font: inherit; padding: 6px 10px; margin: 2px; background: #1c1c1f; color: #EDEDEF; border: 1px solid #2c2c30; }
-  label { display: block; margin: 4px 0; }
-  input { width: 80px; }
-  pre { font-size: 11px; white-space: pre-wrap; opacity: .7; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<!-- Tela provisória para testar o back-end. -->
-<h3>Hábito <button id="hide">esconder</button></h3>
-<p id="water">…</p>
-<button id="add">tomei uma garrafa</button>
-<button id="rm">desfazer</button>
-<h4>Ajustes</h4>
-<div id="form"></div>
-<button id="save">salvar</button> <span id="msg"></span>
-<pre id="sleep"></pre>
+<div class="app">
+
+  <!-- Água -->
+  <section class="view" id="v-agua">
+    <header class="bar" data-tauri-drag-region>
+      <span class="title" data-tauri-drag-region>Hábito</span>
+      <span class="status" id="status-agua" data-tauri-drag-region></span>
+      <button class="icon" id="go-hist" aria-label="Histórico" title="Histórico">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path></svg>
+      </button>
+      <button class="icon" id="go-config" aria-label="Configurações" title="Configurações">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
+      </button>
+      <button class="icon" id="hide" aria-label="Fechar para a bandeja" title="Fechar para a bandeja">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </header>
+
+    <div class="head">
+      <div class="left">
+        <span class="label">Água</span>
+        <span class="count"><span id="count">0</span><small id="goal">/7</small></span>
+      </div>
+      <span class="remaining" id="remaining"></span>
+    </div>
+
+    <div class="bottles" id="bottles"></div>
+
+    <div class="drink"><button class="primary" id="drink">Tomei uma garrafa</button></div>
+
+    <div class="today">
+      <span class="label" id="today-label">Hoje</span>
+      <div class="list scroll" id="today-list"></div>
+    </div>
+
+    <footer class="foot">
+      <span>Próximo lembrete <b id="next">—</b></span>
+      <span>Dormir <b id="sleep-at">—</b></span>
+    </footer>
+  </section>
+
+  <!-- Configurações -->
+  <section class="view" id="v-config" hidden>
+    <header class="bar back" data-tauri-drag-region>
+      <button class="icon back-btn" aria-label="Voltar" title="Voltar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+      </button>
+      <span class="title" data-tauri-drag-region>Hábito</span>
+      <span class="crumb" data-tauri-drag-region>/ Configurações</span>
+      <span class="status" id="status-config" data-tauri-drag-region></span>
+    </header>
+
+    <div class="groups scroll">
+      <span class="group-label" id="water-total">Água</span>
+      <div class="group">
+        <div class="item"><span>Acordo às</span><div class="stepper" data-key="wake_time"></div></div>
+        <div class="item"><span>Lembrar até</span><div class="stepper" data-key="water_end"></div></div>
+        <div class="item"><span>Garrafas por dia</span><div class="stepper" data-key="bottles_goal"></div></div>
+        <div class="item"><span>Tamanho da garrafa</span><div class="stepper" data-key="bottle_ml"></div></div>
+      </div>
+
+      <span class="group-label">Sono</span>
+      <div class="group">
+        <div class="item"><span>Dormir às</span><div class="stepper" data-key="sleep_current_target"></div></div>
+        <div class="item"><span>Meta final</span><div class="stepper" data-key="sleep_target_final"></div></div>
+        <div class="item"><span>Avisos a partir de</span><div class="stepper" data-key="alerts_start_minutes"></div></div>
+        <div class="item"><span>Intervalo</span><div class="stepper" data-key="alerts_interval_minutes"></div></div>
+        <div class="item"><span>Aviso sério</span><div class="stepper" data-key="serious_alert_minutes"></div></div>
+        <div class="item"><span>Adiantar</span><div class="stepper" data-key="step_minutes"></div></div>
+        <div class="item"><span>A cada</span><div class="stepper" data-key="step_every_days"></div></div>
+      </div>
+
+      <span class="group-label"></span>
+      <div class="group">
+        <div class="item"><span>Iniciar com o Windows</span><button class="switch" id="autostart" role="switch" aria-checked="false" aria-label="Iniciar com o Windows"></button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Histórico -->
+  <section class="view" id="v-hist" hidden>
+    <header class="bar back" data-tauri-drag-region>
+      <button class="icon back-btn" aria-label="Voltar" title="Voltar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>
+      </button>
+      <span class="title" data-tauri-drag-region>Hábito</span>
+      <span class="crumb" data-tauri-drag-region>/ Histórico</span>
+      <span class="status" data-tauri-drag-region></span>
+    </header>
+
+    <div class="groups" style="flex: 0 0 auto; padding-bottom: 0">
+      <span class="group-label">Esta semana</span>
+      <div class="group" id="week"></div>
+      <span class="group-label">Este mês</span>
+      <div class="group" id="month"></div>
+      <span class="group-label">Últimos 14 dias</span>
+    </div>
+    <div class="groups scroll hist-list" id="days"></div>
+  </section>
+</div>
+
 <script>
-  const { invoke } = window.__TAURI__.core;
-  const { listen } = window.__TAURI__.event;
-  const $ = (id) => document.getElementById(id);
-  const fields = ['wake_time', 'water_end', 'bottles_goal', 'bottle_ml', 'sleep_current_target', 'sleep_target_final', 'step_minutes', 'step_every_days'];
-  let settings = {};
-  const showWater = (w) => {
-    $('water').textContent = `${w.count}/${w.goal} garrafas · faltam ${w.remaining_ml} ml` +
-      (w.next_reminder ? ` · próximo lembrete ${new Date(w.next_reminder).toLocaleTimeString().slice(0, 5)}` : '');
-  };
-  const showSleep = (s) => { $('sleep').textContent = JSON.stringify(s, null, 2); };
-  const showSettings = (s) => {
-    settings = s;
-    $('form').innerHTML = fields.map((f) => `<label>${f} <input id="f_${f}" value="${s[f]}"></label>`).join('');
-  };
-  $('save').onclick = () => {
-    const next = { ...settings };
-    for (const f of fields) {
-      const v = $('f_' + f).value.trim();
-      next[f] = typeof settings[f] === 'number' ? Number(v) : v;
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = (id) => document.getElementById(id);
+
+let water = null;
+let settings = null;
+
+// ---------- formatos ----------
+const liters = (ml) => (ml / 1000).toFixed(1).replace('.', ',');
+const hm = (iso) => {
+  const d = new Date(iso);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+};
+const minutes = (m) => {
+  const h = Math.floor(m / 60), r = m % 60;
+  if (!h) return r + ' min';
+  return r ? `${h}h${String(r).padStart(2, '0')}` : `${h} h`;
+};
+const longDate = (d) => d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+const shortDate = (s) => {
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '') + ', ' +
+    String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0');
+};
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+
+// ---------- status na barra ----------
+let statusTimer;
+function flash(id, text, error = false, keep = false) {
+  const s = $(id);
+  if (!s) return;
+  clearTimeout(statusTimer);
+  s.textContent = text;
+  s.title = text;
+  s.classList.toggle('error', error);
+  if (!keep) statusTimer = setTimeout(() => { s.textContent = ''; s.title = ''; }, error ? 5000 : 1500);
+}
+
+// ---------- navegação ----------
+function go(view) {
+  for (const v of ['agua', 'config', 'hist']) $('v-' + v).hidden = v !== view;
+  if (view === 'hist') loadStats();
+  if (view === 'config') renderSettings();
+}
+$('go-config').onclick = () => go('config');
+$('go-hist').onclick = () => go('hist');
+document.querySelectorAll('.back-btn').forEach((b) => (b.onclick = () => go('agua')));
+$('hide').onclick = () => invoke('hide_window');
+
+// ---------- água ----------
+const BOTTLE = '<svg viewBox="0 0 28 72" aria-hidden="true">' +
+  '<path class="cap" d="M10 1.5h8a1 1 0 0 1 1 1V7h-10V2.5a1 1 0 0 1 1-1z"></path>' +
+  '<path class="body" stroke-width="1.4" d="M9.5 9h9v3.5c0 2 7 4 7 10V66a4.5 4.5 0 0 1-4.5 4.5H7A4.5 4.5 0 0 1 2.5 66V22.5c0-6 7-8 7-10z"></path></svg>';
+
+let busy = Promise.resolve();
+function setCount(target) {
+  busy = busy.then(async () => {
+    let v = water;
+    while (v && v.count < target) v = await invoke('add_bottle');
+    while (v && v.count > target) v = await invoke('remove_bottle');
+    if (v) renderWater(v);
+  }).catch((e) => flash('status-agua', String(e), true));
+}
+
+function renderWater(v) {
+  water = v;
+  const goal = v.goal;
+  $('count').textContent = v.count;
+  $('goal').textContent = '/' + goal;
+  $('remaining').textContent = v.remaining_ml > 0 ? 'faltam ' + liters(v.remaining_ml) + ' L' : 'Meta batida';
+
+  const box = $('bottles');
+  const w = Math.min(32, Math.floor(300 / goal) - 2);
+  if (box.children.length !== goal) {
+    box.innerHTML = '';
+    for (let i = 0; i < goal; i++) {
+      const b = el('button', 'bottle');
+      b.style.width = w + 'px';
+      b.innerHTML = BOTTLE;
+      b.onclick = () => setCount(i < water.count ? i : i + 1);
+      box.appendChild(b);
     }
-    invoke('set_settings', { settings: next }).then((s) => { showSettings(s); $('msg').textContent = 'salvo'; invoke('get_sleep').then(showSleep); },
-      (e) => { $('msg').textContent = e; });
+  }
+  [...box.children].forEach((b, i) => {
+    const full = i < v.count;
+    b.classList.toggle('full', full);
+    b.setAttribute('aria-label', (full ? 'Desmarcar' : 'Marcar') + ' garrafa ' + (i + 1));
+  });
+
+  $('today-label').textContent = 'Hoje · ' + longDate(new Date());
+  const list = $('today-list');
+  list.innerHTML = '';
+  if (!v.bottles.length) list.appendChild(el('div', 'empty', 'Nenhuma garrafa ainda.'));
+  for (let i = v.bottles.length - 1; i >= 0; i--) {
+    const r = el('div', 'row');
+    r.append(el('span', 'k', 'Garrafa ' + (i + 1)), el('span', 'v', hm(v.bottles[i])));
+    list.appendChild(r);
+  }
+
+  $('next').textContent = v.next_reminder ? hm(v.next_reminder) : v.count >= goal ? 'amanhã' : '—';
+  if (!$('v-hist').hidden) loadStats();
+}
+$('drink').onclick = () => setCount((water ? water.count : 0) + 1);
+
+// ---------- configurações ----------
+// Horários andam de 15 em 15 min e dão a volta na meia-noite.
+const addTime = (hhmm, d) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  const t = ((h * 60 + m + d) % 1440 + 1440) % 1440;
+  return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+};
+const TIME = { time: true, step: 15, fmt: (v) => v };
+const STEPS = {
+  wake_time: TIME,
+  water_end: TIME,
+  sleep_current_target: TIME,
+  sleep_target_final: TIME,
+  bottles_goal: { min: 1, max: 12, step: 1, fmt: (v) => String(v) },
+  bottle_ml: { min: 100, max: 2000, step: 50, fmt: (v) => v + ' ml' },
+  alerts_start_minutes: { min: 15, max: 720, step: 15, fmt: (v) => minutes(v) + ' antes' },
+  alerts_interval_minutes: { min: 5, max: 240, step: 5, fmt: minutes },
+  serious_alert_minutes: { min: 5, max: () => settings.alerts_start_minutes - 5, step: 5, fmt: (v) => minutes(v) + ' antes' },
+  step_minutes: { min: 5, max: 60, step: 5, fmt: minutes },
+  step_every_days: { min: 1, max: 30, step: 1, fmt: (v) => v + (v === 1 ? ' dia' : ' dias') },
+};
+
+document.querySelectorAll('.stepper').forEach((st) => {
+  const key = st.dataset.key, cfg = STEPS[key];
+  const less = el('button', null, '−'), val = el('span'), more = el('button', null, '+');
+  less.setAttribute('aria-label', 'Diminuir');
+  more.setAttribute('aria-label', 'Aumentar');
+  const max = () => (typeof cfg.max === 'function' ? cfg.max() : cfg.max);
+  less.onclick = () => change(key, cfg.time ? addTime(settings[key], -cfg.step) : Math.max(cfg.min, settings[key] - cfg.step));
+  more.onclick = () => change(key, cfg.time ? addTime(settings[key], cfg.step) : Math.min(max(), settings[key] + cfg.step));
+  st.append(less, val, more);
+  st._render = () => {
+    const v = settings[key];
+    val.textContent = cfg.fmt(v);
+    less.disabled = !cfg.time && v <= cfg.min;
+    more.disabled = !cfg.time && v >= max();
   };
-  $('add').onclick = () => invoke('add_bottle').then(showWater);
-  $('rm').onclick = () => invoke('remove_bottle').then(showWater);
-  $('hide').onclick = () => invoke('hide_window');
-  listen('water-changed', (e) => showWater(e.payload));
-  listen('sleep-changed', (e) => showSleep(e.payload));
-  invoke('get_water').then(showWater);
-  invoke('get_sleep').then(showSleep);
-  invoke('get_settings').then(showSettings);
+});
+
+function renderSettings() {
+  if (!settings) return;
+  document.querySelectorAll('.stepper').forEach((s) => s._render());
+  $('water-total').textContent = 'Água · ' + liters(settings.bottles_goal * settings.bottle_ml) + ' L por dia';
+  $('sleep-at').textContent = settings.sleep_current_target;
+}
+
+let saving = Promise.resolve();
+function change(key, value) {
+  const next = { ...settings, [key]: value };
+  // Mantém o aviso sério antes do primeiro aviso.
+  if (key === 'alerts_start_minutes' && next.serious_alert_minutes >= value) next.serious_alert_minutes = Math.max(5, value - 5);
+  settings = next;
+  renderSettings();
+  saving = saving.then(async () => {
+    try {
+      settings = await invoke('set_settings', { settings: next });
+      flash('status-config', 'salvo');
+    } catch (e) {
+      flash('status-config', String(e), true);
+      settings = await invoke('get_settings');
+    }
+    renderSettings();
+  });
+}
+
+const sw = $('autostart');
+sw.onclick = async () => {
+  const on = sw.getAttribute('aria-checked') !== 'true';
+  try {
+    await invoke('set_autostart', { enabled: on });
+    sw.setAttribute('aria-checked', String(on));
+    flash('status-config', 'salvo');
+  } catch (e) {
+    flash('status-config', String(e), true);
+  }
+};
+
+// ---------- histórico ----------
+function block(id, p, debt) {
+  const g = $(id);
+  g.innerHTML = '';
+  const item = (k, v, ok) => {
+    const r = el('div', 'item');
+    r.append(el('span', null, k), el('span', 'val' + (ok ? ' ok' : ''), v));
+    g.appendChild(r);
+  };
+  item('Tomado', `${liters(p.ml)} L de ${liters(p.goal_ml)} L`, true);
+  item('Faltando', debt > 0 ? liters(debt) + ' L' : 'Em dia', debt === 0);
+  item('Dias na meta', `${p.days_hit} de ${p.days}`, true);
+}
+
+async function loadStats() {
+  try {
+    const s = await invoke('get_water_stats');
+    block('week', s.week, s.debt_ml_week);
+    block('month', s.month, s.debt_ml_month);
+    const list = $('days');
+    list.innerHTML = '';
+    s.days.slice(0, 14).forEach((d, i) => {
+      const r = el('div', 'row' + (d.ml < d.goal_ml ? ' dim' : ''));
+      r.append(el('span', 'k', i === 0 ? 'Hoje' : shortDate(d.date)), el('span', 'v', `${liters(d.ml)} / ${liters(d.goal_ml)} L`));
+      list.appendChild(r);
+    });
+  } catch (e) {
+    flash('status-agua', String(e), true);
+  }
+}
+
+// ---------- atualização (menu da bandeja) ----------
+async function checkUpdate() {
+  go('agua');
+  flash('status-agua', 'procurando atualização…', false, true);
+  try {
+    const v = await invoke('check_update');
+    if (!v) return flash('status-agua', 'você está na última versão');
+    const s = $('status-agua');
+    s.textContent = '';
+    const b = el('button', null, 'instalar ' + v);
+    b.onclick = () => {
+      flash('status-agua', 'instalando…', false, true);
+      invoke('install_update').catch((e) => flash('status-agua', String(e), true));
+    };
+    s.appendChild(b);
+  } catch (e) {
+    flash('status-agua', String(e), true);
+  }
+}
+
+// ---------- início ----------
+(async () => {
+  settings = await invoke('get_settings');
+  renderSettings();
+  renderWater(await invoke('get_water'));
+  sw.setAttribute('aria-checked', String(await invoke('get_autostart')));
+  await listen('water-changed', (e) => renderWater(e.payload));
+  await listen('sleep-changed', async () => { settings = await invoke('get_settings'); renderSettings(); });
+  await listen('check-update', checkUpdate);
+  // Data e "próximo lembrete" acompanham o relógio mesmo sem eventos.
+  setInterval(async () => renderWater(await invoke('get_water')), 60000);
+})();
 </script>
 </body>
 </html>

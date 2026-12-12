@@ -3,9 +3,10 @@
 //! Hábito: lembra de beber água (meta de garrafas configurável) e empurra para dormir no horário.
 //! Todo o estado mora num único state.json na pasta de dados do app.
 
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     path::PathBuf,
     sync::Mutex,
@@ -30,6 +31,7 @@ const SLEEP_REAPPEAR_MIN: i64 = 5;
 const NIGHT_END: (u32, u32) = (5, 0);
 const PHRASE: &str = "vou dormir agora";
 const TICK_SECS: u64 = 10;
+const SERIOUS_TEXT: &str = "Se prepara pra dormir. Não começa mais nenhum jogo nem nada novo.";
 
 // ---------- modelo ----------
 
@@ -54,6 +56,12 @@ pub struct Settings {
     pub step_minutes: i64,
     /// A cada quantos dias o horário de dormir anda.
     pub step_every_days: i64,
+    /// Começa a avisar tantos minutos antes do horário de dormir.
+    pub alerts_start_minutes: i64,
+    /// Intervalo entre os avisos leves (min).
+    pub alerts_interval_minutes: i64,
+    /// Aviso sério (o penúltimo) tantos minutos antes.
+    pub serious_alert_minutes: i64,
     pub water_reminders: bool,
     pub sleep_enabled: bool,
     /// Interno: liga o início com o Windows só na primeira execução.
@@ -72,6 +80,9 @@ impl Default for Settings {
             bottle_ml: 500,
             step_minutes: 15,
             step_every_days: 3,
+            alerts_start_minutes: 90,
+            alerts_interval_minutes: 30,
+            serious_alert_minutes: 15,
             water_reminders: true,
             sleep_enabled: true,
             autostart_initialized: false,
@@ -92,11 +103,20 @@ struct Water {
 #[serde(default)]
 struct Night {
     night: String,
-    warned60: bool,
-    warned30: bool,
+    /// Índice do último aviso leve enviado nesta noite.
+    last_gentle: Option<i64>,
+    serious_sent: bool,
     snoozes_used: u8,
     snooze_until: Option<String>,
     dismissed_at: Option<String>,
+}
+
+/// Registro de um dia de água. `goal_ml` é a meta daquele dia, congelada.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct DayWater {
+    ml: u32,
+    goal_ml: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -105,6 +125,8 @@ struct Store {
     settings: Settings,
     water: Water,
     night: Night,
+    /// Histórico de água por dia ("YYYY-MM-DD"), guardado para sempre.
+    history: BTreeMap<String, DayWater>,
 }
 
 /// Coisas que não precisam sobreviver a um reinício.
@@ -134,13 +156,38 @@ pub struct WaterView {
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct SleepScreen {
-    /// "idle" | "warn60" | "warn30" | "block" | "paused"
+    /// "idle" | "gentle" | "serious" | "block" | "paused"
     phase: String,
     /// true quando a janela de dormir está na tela.
     blocking: bool,
     snoozes_left: u8,
     phrase: String,
     target: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct DayStat {
+    date: String,
+    ml: u32,
+    goal_ml: u32,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct Period {
+    ml: u32,
+    goal_ml: u32,
+    days_hit: u32,
+    days: u32,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct WaterStats {
+    week: Period,
+    month: Period,
+    debt_ml_week: u32,
+    debt_ml_month: u32,
+    /// Últimos 31 dias, do mais recente para o mais antigo.
+    days: Vec<DayStat>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -239,15 +286,78 @@ fn save_store(app: &AppHandle, store: &Store) {
 
 // ---------- água ----------
 
-/// Zera a contagem quando o dia muda. Devolve true se zerou.
-fn roll_water(water: &mut Water, now: DateTime<Local>) -> bool {
+fn goal_ml(s: &Settings) -> u32 {
+    s.bottles_goal * s.bottle_ml
+}
+
+/// Grava (ou atualiza) o registro do dia em curso no histórico.
+fn record_today(store: &mut Store) {
+    if store.water.date.is_empty() {
+        return;
+    }
+    let entry = DayWater {
+        ml: store.water.bottles.len() as u32 * store.settings.bottle_ml,
+        goal_ml: goal_ml(&store.settings),
+    };
+    store.history.insert(store.water.date.clone(), entry);
+}
+
+/// Zera a contagem quando o dia muda, fechando o dia anterior no histórico. Devolve true se zerou.
+fn roll_water(store: &mut Store, now: DateTime<Local>) -> bool {
     let today = now.date_naive().to_string();
-    if water.date != today {
-        water.date = today;
-        water.bottles.clear();
+    if store.water.date != today {
+        // Fecha o dia que acabou (se ainda não tinha registro, entra com o que tiver, mesmo 0).
+        record_today(store);
+        store.water.date = today;
+        store.water.bottles.clear();
+        record_today(store);
         return true;
     }
+    if !store.history.contains_key(&today) {
+        record_today(store);
+    }
     false
+}
+
+fn period(store_hist: &BTreeMap<String, DayWater>, from: NaiveDate, today: NaiveDate, live: &DayWater) -> (Period, u32) {
+    let mut p = Period::default();
+    let mut d = from;
+    while d <= today {
+        let rec = if d == today {
+            live.clone()
+        } else {
+            store_hist.get(&d.to_string()).cloned().unwrap_or(DayWater { ml: 0, goal_ml: live.goal_ml })
+        };
+        p.ml += rec.ml;
+        p.goal_ml += rec.goal_ml;
+        p.days += 1;
+        if rec.goal_ml > 0 && rec.ml >= rec.goal_ml {
+            p.days_hit += 1;
+        }
+        d = d.succ_opt().unwrap();
+    }
+    let debt = p.goal_ml.saturating_sub(p.ml);
+    (p, debt)
+}
+
+/// Semana = segunda até hoje; mês = dia 1 até hoje. Dias sem registro contam com a meta atual e 0 ml.
+fn water_stats(history: &BTreeMap<String, DayWater>, today: NaiveDate, live: &DayWater) -> WaterStats {
+    let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+    let first = today.with_day(1).unwrap();
+    let (week, debt_ml_week) = period(history, monday, today, live);
+    let (month, debt_ml_month) = period(history, first, today, live);
+    let days = (0..31)
+        .map(|i| {
+            let d = today - Duration::days(i);
+            let rec = if i == 0 {
+                live.clone()
+            } else {
+                history.get(&d.to_string()).cloned().unwrap_or(DayWater { ml: 0, goal_ml: live.goal_ml })
+            };
+            DayStat { date: d.to_string(), ml: rec.ml, goal_ml: rec.goal_ml }
+        })
+        .collect();
+    WaterStats { week, month, debt_ml_week, debt_ml_month, days }
 }
 
 fn water_interval(s: &Settings) -> Option<(DateTime<Local>, DateTime<Local>, Duration)> {
@@ -324,7 +434,7 @@ fn change_water(app: &AppHandle, add: bool) -> WaterView {
     {
         let mut store = st.store.lock().unwrap();
         let now = Local::now();
-        roll_water(&mut store.water, now);
+        roll_water(&mut store, now);
         if add {
             if store.water.bottles.len() < store.settings.bottles_goal as usize * 2 {
                 store.water.bottles.push(ts(now));
@@ -332,6 +442,7 @@ fn change_water(app: &AppHandle, add: bool) -> WaterView {
         } else {
             store.water.bottles.pop();
         }
+        record_today(&mut store);
         save_store(app, &store);
         // Marcou: o próximo lembrete recomeça do zero.
         st.rt.lock().unwrap().water_snooze_until = None;
@@ -352,7 +463,7 @@ fn tick_water(app: &AppHandle, now: DateTime<Local>) {
     let rolled;
     {
         let mut store = st.store.lock().unwrap();
-        rolled = roll_water(&mut store.water, now);
+        rolled = roll_water(&mut store, now);
         if rolled {
             save_store(app, &store);
         }
@@ -421,14 +532,14 @@ fn sleep_state(store: &Store, now: DateTime<Local>) -> SleepScreen {
         phrase: PHRASE.into(),
         target: s.sleep_current_target.clone(),
     };
-    if !s.sleep_enabled || now >= end || now < target - Duration::minutes(60) {
+    if !s.sleep_enabled || now >= end || now < target - Duration::minutes(s.alerts_start_minutes.max(0)) {
         return mk("idle", false);
     }
-    if now < target - Duration::minutes(30) {
-        return mk("warn60", false);
+    if now < target - Duration::minutes(s.serious_alert_minutes.max(0)) {
+        return mk("gentle", false);
     }
     if now < target {
-        return mk("warn30", false);
+        return mk("serious", false);
     }
     // Passou do horário: bloqueia, a não ser que esteja adiado ou dentro dos 5 min depois do "vou dormir".
     if store.night.night == night.to_string() {
@@ -484,6 +595,46 @@ fn apply_screen(app: &AppHandle, state: &SleepScreen, first: bool) {
     let _ = app.emit("sleep-screen", state);
 }
 
+#[derive(Debug, PartialEq)]
+enum Alert {
+    /// Aviso leve, com os minutos que faltam.
+    Gentle(i64),
+    Serious,
+}
+
+fn fmt_minutes(m: i64) -> String {
+    match (m / 60, m % 60) {
+        (0, mm) => format!("{mm} min"),
+        (h, 0) => format!("{h} h"),
+        (h, mm) => format!("{h}h{mm:02}"),
+    }
+}
+
+/// Decide se sai um aviso agora. Cada aviso sai uma vez por noite; se o app abrir no meio,
+/// manda só o aviso do intervalo atual, sem rajada.
+fn alert_due(store: &mut Store, now: DateTime<Local>, phase: &str) -> Option<Alert> {
+    let t = parse_hm(&store.settings.sleep_current_target)?;
+    let (start_min, interval) = (store.settings.alerts_start_minutes, store.settings.alerts_interval_minutes.max(5));
+    let target = night_target(night_of(now), t);
+    match phase {
+        "gentle" => {
+            let start = target - Duration::minutes(start_min);
+            let idx = (now - start).num_minutes() / interval;
+            if store.night.last_gentle.map(|l| l >= idx).unwrap_or(false) {
+                return None;
+            }
+            store.night.last_gentle = Some(idx);
+            let left = (target - now).num_minutes() + 1;
+            Some(Alert::Gentle(left.max(1)))
+        }
+        "serious" if !store.night.serious_sent => {
+            store.night.serious_sent = true;
+            Some(Alert::Serious)
+        }
+        _ => None,
+    }
+}
+
 fn tick_sleep(app: &AppHandle, now: DateTime<Local>) {
     let st = app.state::<AppState>();
     let (state, warn) = {
@@ -496,18 +647,7 @@ fn tick_sleep(app: &AppHandle, now: DateTime<Local>) {
             state = sleep_state(&store, now);
             let _ = app.emit("sleep-changed", sleep_view(&store, now));
         }
-        let warn = match state.phase.as_str() {
-            "warn60" if !store.night.warned60 => {
-                store.night.warned60 = true;
-                Some(60)
-            }
-            "warn30" if !store.night.warned30 => {
-                store.night.warned30 = true;
-                store.night.warned60 = true;
-                Some(30)
-            }
-            _ => None,
-        };
+        let warn = alert_due(&mut store, now, &state.phase);
         if warn.is_some() {
             dirty = true;
         }
@@ -517,16 +657,12 @@ fn tick_sleep(app: &AppHandle, now: DateTime<Local>) {
         (state, warn)
     };
     match warn {
-        Some(60) => notify(
+        Some(Alert::Gentle(left)) => notify(
             app,
-            "Daqui a 1 hora é hora de dormir",
-            &format!("Meta de hoje: {}. Vai fechando as coisas.", state.target),
+            &format!("Faltam {} pra dormir", fmt_minutes(left)),
+            &format!("Hoje é às {}. Vai fechando as coisas.", state.target),
         ),
-        Some(_) => notify(
-            app,
-            "Faltam 30 minutos pra dormir",
-            &format!("Às {} a tela de dormir aparece. Salva o que tiver aberto.", state.target),
-        ),
+        Some(Alert::Serious) => notify(app, &format!("Às {} é hora de dormir", state.target), SERIOUS_TEXT),
         None => {}
     }
     let mut rt = st.rt.lock().unwrap();
@@ -564,11 +700,24 @@ fn kick(app: &AppHandle) {
 fn get_water(app: AppHandle) -> WaterView {
     let st = app.state::<AppState>();
     let mut store = st.store.lock().unwrap();
-    if roll_water(&mut store.water, Local::now()) {
+    if roll_water(&mut store, Local::now()) {
         save_store(&app, &store);
     }
     let rt = st.rt.lock().unwrap();
     water_view(&store, &rt)
+}
+
+#[tauri::command]
+fn get_water_stats(app: AppHandle) -> WaterStats {
+    let st = app.state::<AppState>();
+    let mut store = st.store.lock().unwrap();
+    let now = Local::now();
+    roll_water(&mut store, now);
+    let live = DayWater {
+        ml: store.water.bottles.len() as u32 * store.settings.bottle_ml,
+        goal_ml: goal_ml(&store.settings),
+    };
+    water_stats(&store.history, now.date_naive(), &live)
 }
 
 #[tauri::command]
@@ -608,6 +757,15 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> 
     if !(1..=30).contains(&settings.step_every_days) {
         return Err("step_every_days tem que ficar entre 1 e 30".into());
     }
+    if !(5..=720).contains(&settings.alerts_start_minutes) {
+        return Err("os avisos têm que começar entre 5 min e 12 h antes".into());
+    }
+    if !(5..=240).contains(&settings.alerts_interval_minutes) {
+        return Err("o intervalo dos avisos tem que ficar entre 5 e 240 min".into());
+    }
+    if settings.serious_alert_minutes < 1 || settings.serious_alert_minutes >= settings.alerts_start_minutes {
+        return Err("o aviso sério tem que vir depois do primeiro aviso".into());
+    }
     if parse_hm(&settings.water_end) <= parse_hm(&settings.wake_time) {
         return Err("o fim da água tem que ser depois do horário de acordar".into());
     }
@@ -621,6 +779,8 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> 
             s.last_step_date = store.settings.last_step_date.clone();
         }
         store.settings = s;
+        // A meta de hoje acompanha o ajuste; os dias passados ficam como estavam.
+        record_today(&mut store);
         save_store(&app, &store);
         st.rt.lock().unwrap().water_snooze_until = None;
         store.settings.clone()
@@ -683,14 +843,32 @@ fn dismiss_sleep(app: AppHandle, phrase: String) -> Result<SleepView, String> {
     Ok(get_sleep(app))
 }
 
+/// O atualizador só liga quando há uma chave pública de verdade no tauri.conf.json.
+fn updater_enabled(app: &AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|p| p.as_str())
+        .map(|p| !p.is_empty() && !p.starts_with("TODO"))
+        .unwrap_or(false)
+}
+
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
+    if !updater_enabled(&app) {
+        return Err("atualização automática ainda não configurada".into());
+    }
     let updater = app.updater().map_err(|e| e.to_string())?;
     Ok(updater.check().await.map_err(|e| e.to_string())?.map(|u| u.version))
 }
 
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
+    if !updater_enabled(&app) {
+        return Err("atualização automática ainda não configurada".into());
+    }
     let updater = app.updater().map_err(|e| e.to_string())?;
     if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
         update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
@@ -775,7 +953,7 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
             let mut store = load_store(&handle);
-            roll_water(&mut store.water, Local::now());
+            roll_water(&mut store, Local::now());
             if !store.settings.autostart_initialized {
                 let _ = handle.autolaunch().enable();
                 store.settings.autostart_initialized = true;
@@ -794,7 +972,11 @@ fn main() {
             let update = MenuItem::with_id(app, "update", "Verificar atualizações", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let exit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&drink, &open, &update, &sep, &exit])?;
+            let menu = if updater_enabled(&handle) {
+                Menu::with_items(app, &[&drink, &open, &update, &sep, &exit])?
+            } else {
+                Menu::with_items(app, &[&drink, &open, &sep, &exit])?
+            };
             app.manage(drink.clone());
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().unwrap().clone())
@@ -840,6 +1022,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_water,
+            get_water_stats,
             add_bottle,
             remove_bottle,
             get_settings,
@@ -903,9 +1086,11 @@ mod tests {
         let mut store = Store::default(); // meta 01:00
         let p = |store: &Store, dd: NaiveDate, h, m| sleep_state(store, at(dd, t(h, m))).phase;
         let next = d.succ_opt().unwrap();
+        // meta 01:00, avisos a partir de 90 min antes (23:30), aviso sério 15 min antes (00:45).
         assert_eq!(p(&store, d, 23, 0), "idle");
-        assert_eq!(p(&store, next, 0, 10), "warn60");
-        assert_eq!(p(&store, next, 0, 45), "warn30");
+        assert_eq!(p(&store, d, 23, 40), "gentle");
+        assert_eq!(p(&store, next, 0, 40), "gentle");
+        assert_eq!(p(&store, next, 0, 50), "serious");
         assert_eq!(p(&store, next, 1, 5), "block");
         assert_eq!(p(&store, next, 5, 1), "idle");
         store.night = Night {
@@ -925,5 +1110,103 @@ mod tests {
         store.water.bottles = vec![ts(Local::now())];
         let v = water_view(&store, &Runtime::default());
         assert_eq!((v.goal, v.bottle_ml, v.total_ml, v.remaining_ml), (4, 750, 750, 2250));
+    }
+
+    #[test]
+    fn alerts_fire_once_per_slot() {
+        let d = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        let next = d.succ_opt().unwrap();
+        let mut store = Store::default(); // 01:00, começa 23:30, a cada 30, sério 00:45
+        let at_ = |store: &mut Store, dd: NaiveDate, h, m| {
+            let now = at(dd, t(h, m));
+            let ph = sleep_state(store, now).phase;
+            alert_due(store, now, &ph)
+        };
+        assert_eq!(at_(&mut store, d, 23, 0), None);
+        assert_eq!(at_(&mut store, d, 23, 30), Some(Alert::Gentle(91)));
+        assert_eq!(at_(&mut store, d, 23, 40), None);
+        assert_eq!(at_(&mut store, next, 0, 0), Some(Alert::Gentle(61)));
+        assert_eq!(at_(&mut store, next, 0, 30), Some(Alert::Gentle(31)));
+        assert_eq!(at_(&mut store, next, 0, 44), None);
+        assert_eq!(at_(&mut store, next, 0, 45), Some(Alert::Serious));
+        assert_eq!(at_(&mut store, next, 0, 50), None);
+        // Abrindo o app no meio da janela: só o aviso do intervalo atual.
+        let mut fresh = Store::default();
+        assert_eq!(at_(&mut fresh, next, 0, 20), Some(Alert::Gentle(41)));
+        assert_eq!(at_(&mut fresh, next, 0, 25), None);
+    }
+
+    #[test]
+    fn custom_target_before_midnight() {
+        let d = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        let mut store = Store::default();
+        store.settings.sleep_current_target = "22:30".into();
+        store.settings.alerts_start_minutes = 60;
+        let p = |store: &Store, h, m| sleep_state(store, at(d, t(h, m))).phase;
+        assert_eq!(p(&store, 21, 20), "idle");
+        assert_eq!(p(&store, 21, 30), "gentle");
+        assert_eq!(p(&store, 22, 20), "serious");
+        assert_eq!(p(&store, 22, 31), "block");
+    }
+
+    fn hist(entries: &[(&str, u32, u32)]) -> BTreeMap<String, DayWater> {
+        entries.iter().map(|(d, ml, g)| (d.to_string(), DayWater { ml: *ml, goal_ml: *g })).collect()
+    }
+
+    #[test]
+    fn stats_week_and_month() {
+        // 2026-12-02 é quarta. Semana = seg 30/11 .. qua 02/12; mês = 01/12 .. 02/12.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let h = hist(&[("2026-11-30", 3500, 3500), ("2026-12-01", 2000, 3000)]);
+        let live = DayWater { ml: 1000, goal_ml: 3500 };
+        let st = water_stats(&h, today, &live);
+        assert_eq!(st.week, Period { ml: 6500, goal_ml: 10000, days_hit: 1, days: 3 });
+        assert_eq!(st.debt_ml_week, 3500);
+        assert_eq!(st.month, Period { ml: 3000, goal_ml: 6500, days_hit: 0, days: 2 });
+        assert_eq!(st.debt_ml_month, 3500);
+        assert_eq!(st.days.len(), 31);
+        assert_eq!(st.days[0], DayStat { date: "2026-12-02".into(), ml: 1000, goal_ml: 3500 });
+        assert_eq!(st.days[2].date, "2026-11-30");
+    }
+
+    #[test]
+    fn stats_missing_days_are_debt() {
+        // Segunda dia 7; app desligado no domingo e no sábado não aparece na semana.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap(); // quarta
+        let h = hist(&[("2026-12-07", 3500, 3500)]); // terça 08 sem registro
+        let live = DayWater { ml: 3500, goal_ml: 3500 };
+        let st = water_stats(&h, today, &live);
+        assert_eq!(st.week, Period { ml: 7000, goal_ml: 10500, days_hit: 2, days: 3 });
+        assert_eq!(st.debt_ml_week, 3500);
+        // Mês: 1..9 = 9 dias, só 07 e 09 com água.
+        assert_eq!(st.month.days, 9);
+        assert_eq!(st.month.goal_ml, 9 * 3500);
+        assert_eq!(st.debt_ml_month, 7 * 3500);
+        // Segunda-feira: semana de 1 dia.
+        let mon = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let st = water_stats(&h, mon, &DayWater { ml: 500, goal_ml: 3500 });
+        assert_eq!(st.week.days, 1);
+        assert_eq!(st.debt_ml_week, 3000);
+        // Mais água que a meta não gera dívida negativa.
+        let st = water_stats(&BTreeMap::new(), mon, &DayWater { ml: 5000, goal_ml: 3500 });
+        assert_eq!(st.debt_ml_week, 0);
+    }
+
+    #[test]
+    fn history_survives_rollover_and_freezes_goal() {
+        let mut store = Store::default();
+        let d1 = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        roll_water(&mut store, at(d1, t(9, 0)));
+        store.water.bottles = vec!["x".into(), "y".into()];
+        record_today(&mut store);
+        assert_eq!(store.history["2026-12-12"], DayWater { ml: 1000, goal_ml: 3500 });
+        // Dia seguinte, com meta nova: o dia 12 continua com a meta antiga.
+        let d2 = d1.succ_opt().unwrap();
+        assert!(roll_water(&mut store, at(d2, t(0, 1))));
+        store.settings.bottles_goal = 8;
+        record_today(&mut store);
+        assert_eq!(store.history["2026-12-12"], DayWater { ml: 1000, goal_ml: 3500 });
+        assert_eq!(store.history["2026-12-13"], DayWater { ml: 0, goal_ml: 4000 });
+        assert!(store.water.bottles.is_empty());
     }
 }

@@ -2,41 +2,138 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Hábito</title>
+<title>Hábito — hora de dormir</title>
+<link rel="stylesheet" href="style.css">
 <style>
-  html, body { margin: 0; height: 100%; background: #111113; color: #EDEDEF; font: 15px system-ui, sans-serif; }
-  body { display: grid; place-items: center; text-align: center; padding: 24px; box-sizing: border-box; }
-  input, button { font: inherit; padding: 8px 12px; margin: 6px 0; width: 100%; box-sizing: border-box;
-                  background: #1c1c1f; color: #EDEDEF; border: 1px solid #2c2c30; }
-  #msg { min-height: 1.2em; opacity: .7; }
+.moon { position: absolute; right: -80px; top: 52px; width: 200px; height: 200px; opacity: .035; pointer-events: none; }
+.sleep-head { position: relative; padding: 20px 20px 0; display: flex; flex-direction: column; gap: 4px; }
+.sleep-head .note { font-size: 13px; color: var(--muted); padding-top: 4px; }
+.facts { position: relative; padding: 24px 20px 0; }
+.facts .row { height: 40px; }
+.facts .row:last-child { border-bottom: 0; }
+.facts .row .k { color: var(--muted); }
+.facts .row .v { color: var(--text); }
+.close { margin-top: auto; padding: 0 20px 20px; display: flex; flex-direction: column; gap: 8px; }
+.close .label.error { color: var(--error); }
+.close input {
+  height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--btn-line);
+  background: var(--btn); font-size: 14px; outline: none; user-select: text;
+}
+.close input:focus { border-color: #3a3a3f; }
+.actions { display: flex; gap: 8px; }
+.actions button { flex: 1; height: 44px; border-radius: 8px; font-size: 14px; }
+.ghost { border: 1px solid var(--btn-line); background: transparent; color: var(--muted); }
+.ghost:hover:not(:disabled) { color: var(--text); }
+.ghost:disabled { opacity: .5; }
+.confirm { border: 1px solid var(--btn-line); background: transparent; color: var(--muted); font-weight: 500; }
+.confirm.ready { border-color: var(--text); background: var(--text); color: var(--bg); }
 </style>
 </head>
 <body>
-<!-- Tela provisória: o visual final vem do design. -->
-<div>
-  <p>Já passou das <b id="target"></b>.<br>Hora de dormir.</p>
-  <input id="phrase" placeholder="digite: vou dormir agora" autocomplete="off">
-  <button id="ok">ok</button>
-  <button id="snooze"></button>
-  <p id="msg"></p>
+<div class="app" style="position: relative; overflow: hidden">
+  <svg class="moon" viewBox="0 0 220 220" aria-hidden="true"><path d="M150 20a90 90 0 1 0 50 150A100 100 0 0 1 150 20z" fill="#ededef"></path></svg>
+
+  <header class="bar" data-tauri-drag-region>
+    <span class="title" data-tauri-drag-region>Hábito</span>
+  </header>
+
+  <div class="sleep-head">
+    <span class="label">Sono · hora de dormir</span>
+    <span class="count" id="target">--:--</span>
+    <span class="note">Salva o que tiver aberto e desliga o PC.</span>
+  </div>
+
+  <div class="facts">
+    <div class="row"><span class="k">Meta final</span><span class="v" id="final">--:--</span></div>
+    <div class="row"><span class="k">Próximo ajuste</span><span class="v" id="next-step">—</span></div>
+    <div class="row"><span class="k">Adiamentos restantes</span><span class="v" id="snoozes">2</span></div>
+  </div>
+
+  <div class="close">
+    <label class="label" for="phrase" id="hint">Para fechar, digite “vou dormir agora”</label>
+    <input id="phrase" autocomplete="off" spellcheck="false">
+    <div class="actions">
+      <button class="ghost" id="snooze">+10 min</button>
+      <button class="confirm" id="confirm" disabled>Fechar</button>
+    </div>
+  </div>
 </div>
+
 <script>
-  const { invoke } = window.__TAURI__.core;
-  const { listen } = window.__TAURI__.event;
-  const $ = (id) => document.getElementById(id);
-  const apply = (s) => {
-    $('target').textContent = s.target;
-    $('snooze').textContent = `mais 10 min (${s.snoozes_left})`;
-    $('snooze').disabled = s.snoozes_left === 0;
-    if (s.blocking) $('phrase').focus();
-  };
-  const err = (e) => { $('msg').textContent = e; };
-  $('ok').onclick = () => invoke('dismiss_sleep', { phrase: $('phrase').value })
-    .then(() => { $('phrase').value = ''; $('msg').textContent = ''; }, err);
-  $('phrase').onkeydown = (e) => { if (e.key === 'Enter') $('ok').click(); };
-  $('snooze').onclick = () => invoke('snooze_sleep').catch(err);
-  listen('sleep-screen', (e) => apply(e.payload));
-  invoke('get_sleep_screen').then(apply);
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = (id) => document.getElementById(id);
+const HINT = 'Para fechar, digite “vou dormir agora”';
+let screen = null;
+
+// Mesma conta do back-end: minutos a partir do meio-dia, para cruzar a meia-noite.
+const nm = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return (((h * 60 + m) - 720) % 1440 + 1440) % 1440; };
+const fromNm = (m) => { const t = ((m + 720) % 1440 + 1440) % 1440; return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+
+function nextStep(s) {
+  const c = nm(s.sleep_current_target), f = nm(s.sleep_target_final);
+  if (c === f) return 'meta alcançada';
+  const next = c > f ? Math.max(f, c - s.step_minutes) : Math.min(f, c + s.step_minutes);
+  let when = new Date();
+  if (s.last_step_date) {
+    const [y, mo, d] = s.last_step_date.split('-').map(Number);
+    when = new Date(y, mo - 1, d + s.step_every_days);
+  }
+  const date = when.toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '').replace(' de ', ' ');
+  return date + ' · ' + fromNm(next);
+}
+
+async function loadSettings() {
+  const s = await invoke('get_settings');
+  $('final').textContent = s.sleep_target_final;
+  $('next-step').textContent = nextStep(s);
+}
+
+function render(st) {
+  const wasBlocking = screen && screen.blocking;
+  screen = st;
+  $('target').textContent = st.target;
+  $('snoozes').textContent = st.snoozes_left;
+  $('snooze').disabled = st.snoozes_left === 0;
+  $('snooze').textContent = st.snoozes_left === 0 ? 'Sem adiamentos' : '+10 min';
+  if (st.blocking && !wasBlocking) {
+    $('phrase').value = '';
+    check();
+    loadSettings();
+    setTimeout(() => $('phrase').focus(), 50);
+  }
+}
+
+function ok() {
+  return $('phrase').value.trim().toLowerCase() === (screen ? screen.phrase : 'vou dormir agora');
+}
+function check() {
+  const ready = ok();
+  $('confirm').disabled = !ready;
+  $('confirm').classList.toggle('ready', ready);
+  $('hint').textContent = HINT;
+  $('hint').classList.remove('error');
+}
+function error(e) {
+  $('hint').textContent = String(e);
+  $('hint').classList.add('error');
+}
+
+$('phrase').addEventListener('input', check);
+$('phrase').addEventListener('keydown', (e) => { if (e.key === 'Enter' && ok()) dismiss(); });
+$('confirm').onclick = () => dismiss();
+$('snooze').onclick = () => invoke('snooze_sleep').catch(error);
+
+function dismiss() {
+  invoke('dismiss_sleep', { phrase: $('phrase').value }).then(() => { $('phrase').value = ''; check(); }).catch(error);
+}
+
+(async () => {
+  render(await invoke('get_sleep_screen'));
+  await loadSettings();
+  await listen('sleep-screen', (e) => render(e.payload));
+  await listen('sleep-changed', loadSettings);
+})();
 </script>
 </body>
 </html>
