@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Sossega</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #222; }
+  button { font: inherit; padding: 6px 10px; margin: 2px; }
+  pre { font-size: 11px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<!-- Tela provisória: só para testar o back-end. A interface de verdade vem do design. -->
+<h3>Sossega <button id="hide">esconder</button></h3>
+<p id="water">…</p>
+<button id="add">tomei uma garrafa</button>
+<button id="rm">desfazer</button>
+<pre id="sleep"></pre>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  const $ = (id) => document.getElementById(id);
+  const showWater = (w) => {
+    $('water').textContent = `${w.count}/${w.goal} garrafas · faltam ${w.remaining_ml} ml` +
+      (w.next_reminder ? ` · próximo lembrete ${new Date(w.next_reminder).toLocaleTimeString().slice(0, 5)}` : '');
+  };
+  const showSleep = (s) => { $('sleep').textContent = JSON.stringify(s, null, 2); };
+  $('add').onclick = () => invoke('add_bottle').then(showWater);
+  $('rm').onclick = () => invoke('remove_bottle').then(showWater);
+  $('hide').onclick = () => invoke('hide_window');
+  listen('water-changed', (e) => showWater(e.payload));
+  listen('sleep-changed', (e) => showSleep(e.payload));
+  invoke('get_water').then(showWater);
+  invoke('get_sleep').then(showSleep);
+</script>
+</body>
+</html>

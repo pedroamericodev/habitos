@@ -1,0 +1,12 @@
+{
+  "name": "sossega",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
