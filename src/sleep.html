@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Hábito</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111113; color: #EDEDEF; font: 15px system-ui, sans-serif; }
+  body { display: grid; place-items: center; text-align: center; padding: 24px; box-sizing: border-box; }
+  input, button { font: inherit; padding: 8px 12px; margin: 6px 0; width: 100%; box-sizing: border-box;
+                  background: #1c1c1f; color: #EDEDEF; border: 1px solid #2c2c30; }
+  #msg { min-height: 1.2em; opacity: .7; }
+</style>
+</head>
+<body>
+<!-- Tela provisória: o visual final vem do design. -->
+<div>
+  <p>Já passou das <b id="target"></b>.<br>Hora de dormir.</p>
+  <input id="phrase" placeholder="digite: vou dormir agora" autocomplete="off">
+  <button id="ok">ok</button>
+  <button id="snooze"></button>
+  <p id="msg"></p>
+</div>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  const $ = (id) => document.getElementById(id);
+  const apply = (s) => {
+    $('target').textContent = s.target;
+    $('snooze').textContent = `mais 10 min (${s.snoozes_left})`;
+    $('snooze').disabled = s.snoozes_left === 0;
+    if (s.blocking) $('phrase').focus();
+  };
+  const err = (e) => { $('msg').textContent = e; };
+  $('ok').onclick = () => invoke('dismiss_sleep', { phrase: $('phrase').value })
+    .then(() => { $('phrase').value = ''; $('msg').textContent = ''; }, err);
+  $('phrase').onkeydown = (e) => { if (e.key === 'Enter') $('ok').click(); };
+  $('snooze').onclick = () => invoke('snooze_sleep').catch(err);
+  listen('sleep-screen', (e) => apply(e.payload));
+  invoke('get_sleep_screen').then(apply);
+</script>
+</body>
+</html>

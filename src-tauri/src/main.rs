@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Sossega: lembra de beber água (7 garrafas de 500 ml por dia) e empurra para dormir no horário.
+//! Hábito: lembra de beber água (meta de garrafas configurável) e empurra para dormir no horário.
 //! Todo o estado mora num único state.json na pasta de dados do app.
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone};
@@ -23,17 +23,12 @@ use tauri_plugin_updater::UpdaterExt;
 use tauri_plugin_window_state::StateFlags;
 
 const FILE: &str = "state.json";
-const GOAL: usize = 7;
-const BOTTLE_ML: u32 = 500;
 const WATER_SNOOZE_MIN: i64 = 20;
 const SLEEP_SNOOZE_MIN: i64 = 10;
 const SLEEP_MAX_SNOOZES: u8 = 2;
 const SLEEP_REAPPEAR_MIN: i64 = 5;
-const SLEEP_STEP_MIN: i64 = 15;
-const SLEEP_STEP_DAYS: i64 = 3;
 const NIGHT_END: (u32, u32) = (5, 0);
 const PHRASE: &str = "vou dormir agora";
-const DIM_MAX: f64 = 0.85;
 const TICK_SECS: u64 = 10;
 
 // ---------- modelo ----------
@@ -51,6 +46,14 @@ pub struct Settings {
     pub sleep_current_target: String,
     /// "YYYY-MM-DD" do último passo do horário de dormir.
     pub last_step_date: Option<String>,
+    /// Garrafas por dia (1–12).
+    pub bottles_goal: u32,
+    /// Tamanho da garrafa em ml (100–2000).
+    pub bottle_ml: u32,
+    /// Quanto o horário de dormir anda a cada passo (min).
+    pub step_minutes: i64,
+    /// A cada quantos dias o horário de dormir anda.
+    pub step_every_days: i64,
     pub water_reminders: bool,
     pub sleep_enabled: bool,
     /// Interno: liga o início com o Windows só na primeira execução.
@@ -65,6 +68,10 @@ impl Default for Settings {
             sleep_target_final: "00:00".into(),
             sleep_current_target: "01:00".into(),
             last_step_date: None,
+            bottles_goal: 7,
+            bottle_ml: 500,
+            step_minutes: 15,
+            step_every_days: 3,
             water_reminders: true,
             sleep_enabled: true,
             autostart_initialized: false,
@@ -85,7 +92,8 @@ struct Water {
 #[serde(default)]
 struct Night {
     night: String,
-    warned: bool,
+    warned60: bool,
+    warned30: bool,
     snoozes_used: u8,
     snooze_until: Option<String>,
     dismissed_at: Option<String>,
@@ -103,7 +111,7 @@ struct Store {
 #[derive(Default)]
 struct Runtime {
     water_snooze_until: Option<DateTime<Local>>,
-    last_overlay: Option<OverlayState>,
+    last_screen: Option<SleepScreen>,
 }
 
 struct AppState {
@@ -125,12 +133,10 @@ pub struct WaterView {
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct OverlayState {
-    /// "idle" | "warn" | "dim" | "block" | "paused"
+pub struct SleepScreen {
+    /// "idle" | "warn60" | "warn30" | "block" | "paused"
     phase: String,
-    /// 0..1, quanto a tela deve escurecer.
-    opacity: f64,
-    /// true quando a sobreposição bloqueia o mouse e o teclado.
+    /// true quando a janela de dormir está na tela.
     blocking: bool,
     snoozes_left: u8,
     phrase: String,
@@ -252,12 +258,12 @@ fn water_interval(s: &Settings) -> Option<(DateTime<Local>, DateTime<Local>, Dur
     if end <= start {
         return None;
     }
-    Some((start, end, (end - start) / GOAL as i32))
+    Some((start, end, (end - start) / s.bottles_goal.max(1) as i32))
 }
 
 /// Quando o próximo lembrete deve sair, sem contar o adiamento.
 fn water_due(store: &Store) -> Option<DateTime<Local>> {
-    if !store.settings.water_reminders || store.water.bottles.len() >= GOAL {
+    if !store.settings.water_reminders || store.water.bottles.len() >= store.settings.bottles_goal as usize {
         return None;
     }
     let (start, end, step) = water_interval(&store.settings)?;
@@ -274,7 +280,8 @@ fn water_due(store: &Store) -> Option<DateTime<Local>> {
 
 fn water_view(store: &Store, rt: &Runtime) -> WaterView {
     let count = store.water.bottles.len();
-    let total = count as u32 * BOTTLE_ML;
+    let (goal, ml) = (store.settings.bottles_goal, store.settings.bottle_ml);
+    let total = count as u32 * ml;
     let next = water_due(store).map(|d| match rt.water_snooze_until {
         Some(s) if s > d => s,
         _ => d,
@@ -282,19 +289,19 @@ fn water_view(store: &Store, rt: &Runtime) -> WaterView {
     WaterView {
         date: store.water.date.clone(),
         count,
-        goal: GOAL,
-        bottle_ml: BOTTLE_ML,
+        goal: goal as usize,
+        bottle_ml: ml,
         total_ml: total,
-        remaining_ml: (GOAL as u32 * BOTTLE_ML).saturating_sub(total),
+        remaining_ml: (goal * ml).saturating_sub(total),
         bottles: store.water.bottles.clone(),
         next_reminder: next.map(ts),
     }
 }
 
-fn refresh_tray(app: &AppHandle, count: usize) {
-    let label = format!("{count}/{GOAL}");
+fn refresh_tray(app: &AppHandle, count: usize, goal: usize) {
+    let label = format!("{count}/{goal}");
     if let Some(tray) = app.tray_by_id("tray") {
-        let _ = tray.set_tooltip(Some(format!("Sossega — água {label}")));
+        let _ = tray.set_tooltip(Some(format!("Hábito — água {label}")));
     }
     if let Some(item) = app.try_state::<MenuItem<tauri::Wry>>() {
         let _ = item.set_text(format!("Tomei uma garrafa ({label})"));
@@ -308,7 +315,7 @@ fn emit_water(app: &AppHandle) {
         let rt = st.rt.lock().unwrap();
         water_view(&store, &rt)
     };
-    refresh_tray(app, view.count);
+    refresh_tray(app, view.count, view.goal);
     let _ = app.emit("water-changed", &view);
 }
 
@@ -319,7 +326,7 @@ fn change_water(app: &AppHandle, add: bool) -> WaterView {
         let now = Local::now();
         roll_water(&mut store.water, now);
         if add {
-            if store.water.bottles.len() < GOAL * 2 {
+            if store.water.bottles.len() < store.settings.bottles_goal as usize * 2 {
                 store.water.bottles.push(ts(now));
             }
         } else {
@@ -362,8 +369,11 @@ fn tick_water(app: &AppHandle, now: DateTime<Local>) {
         emit_water(app);
     }
     if fire {
-        let count = st.store.lock().unwrap().water.bottles.len();
-        notify(app, "Tomou água?", &format!("{count} de {GOAL} garrafas hoje. Bebe uma e marca aqui."));
+        let (count, goal) = {
+            let s = st.store.lock().unwrap();
+            (s.water.bottles.len(), s.settings.bottles_goal)
+        };
+        notify(app, "Tomou água?", &format!("{count} de {goal} garrafas hoje. Bebe uma e marca aqui."));
         let _ = app.emit("water-reminder", count);
     }
 }
@@ -377,7 +387,7 @@ fn step_sleep(s: &mut Settings, now: DateTime<Local>) -> bool {
         s.last_step_date = Some(today.to_string());
         return true;
     };
-    if (today - last).num_days() < SLEEP_STEP_DAYS {
+    if (today - last).num_days() < s.step_every_days.max(1) {
         return false;
     }
     let (Some(cur), Some(fin)) = (parse_hm(&s.sleep_current_target), parse_hm(&s.sleep_target_final)) else {
@@ -386,13 +396,14 @@ fn step_sleep(s: &mut Settings, now: DateTime<Local>) -> bool {
     let (c, f) = (night_minutes(cur), night_minutes(fin));
     s.last_step_date = Some(today.to_string());
     if c != f {
-        let next = if c > f { (c - SLEEP_STEP_MIN).max(f) } else { (c + SLEEP_STEP_MIN).min(f) };
+        let step = s.step_minutes.max(1);
+        let next = if c > f { (c - step).max(f) } else { (c + step).min(f) };
         s.sleep_current_target = from_night_minutes(next).format("%H:%M").to_string();
     }
     true
 }
 
-fn sleep_state(store: &Store, now: DateTime<Local>) -> OverlayState {
+fn sleep_state(store: &Store, now: DateTime<Local>) -> SleepScreen {
     let s = &store.settings;
     let target_t = parse_hm(&s.sleep_current_target).unwrap_or(NaiveTime::from_hms_opt(1, 0, 0).unwrap());
     let night = night_of(now);
@@ -403,24 +414,21 @@ fn sleep_state(store: &Store, now: DateTime<Local>) -> OverlayState {
     } else {
         0
     });
-    let mk = |phase: &str, opacity: f64, blocking: bool| OverlayState {
+    let mk = |phase: &str, blocking: bool| SleepScreen {
         phase: phase.into(),
-        opacity,
         blocking,
         snoozes_left: left,
         phrase: PHRASE.into(),
         target: s.sleep_current_target.clone(),
     };
     if !s.sleep_enabled || now >= end || now < target - Duration::minutes(60) {
-        return mk("idle", 0.0, false);
+        return mk("idle", false);
     }
     if now < target - Duration::minutes(30) {
-        return mk("warn", 0.0, false);
+        return mk("warn60", false);
     }
     if now < target {
-        let done = (now - (target - Duration::minutes(30))).num_seconds() as f64 / 1800.0;
-        let op = (done.clamp(0.0, 1.0) * DIM_MAX * 100.0).round() / 100.0;
-        return mk("dim", op, false);
+        return mk("warn30", false);
     }
     // Passou do horário: bloqueia, a não ser que esteja adiado ou dentro dos 5 min depois do "vou dormir".
     if store.night.night == night.to_string() {
@@ -433,10 +441,10 @@ fn sleep_state(store: &Store, now: DateTime<Local>) -> OverlayState {
             .map(|d| now < d + Duration::minutes(SLEEP_REAPPEAR_MIN))
             .unwrap_or(false);
         if snoozed || dismissed {
-            return mk("paused", 0.0, false);
+            return mk("paused", false);
         }
     }
-    mk("block", 1.0, true)
+    mk("block", true)
 }
 
 /// Garante que o estado da noite é desta noite.
@@ -447,35 +455,33 @@ fn roll_night(store: &mut Store, now: DateTime<Local>) {
     }
 }
 
-fn cover_screen(win: &WebviewWindow) {
-    // Cobre o monitor principal inteiro (inclui a barra de tarefas).
-    if let Ok(Some(m)) = win.primary_monitor().or_else(|_| win.current_monitor()) {
-        let _ = win.set_position(*m.position());
-        let _ = win.set_size(*m.size());
-    }
+/// Centraliza a janela de dormir no monitor principal.
+fn center_on_primary(win: &WebviewWindow) {
+    let (Ok(Some(m)), Ok(size)) = (win.primary_monitor(), win.outer_size()) else {
+        let _ = win.center();
+        return;
+    };
+    let (mp, ms) = (m.position(), m.size());
+    let x = mp.x + (ms.width as i32 - size.width as i32) / 2;
+    let y = mp.y + (ms.height as i32 - size.height as i32) / 2;
+    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
-fn apply_overlay(app: &AppHandle, state: &OverlayState) {
-    let Some(win) = app.get_webview_window("overlay") else { return };
-    let visible = matches!(state.phase.as_str(), "dim" | "block");
-    if visible {
-        cover_screen(&win);
+fn apply_screen(app: &AppHandle, state: &SleepScreen, first: bool) {
+    let Some(win) = app.get_webview_window("sleep") else { return };
+    if state.blocking {
+        if first {
+            center_on_primary(&win);
+        }
         let _ = win.set_always_on_top(true);
         let _ = win.set_skip_taskbar(true);
-        // Na fase de escurecer dá para continuar usando o PC por baixo; no bloqueio, não.
-        let _ = win.set_ignore_cursor_events(!state.blocking);
-        if state.blocking {
-            let _ = win.set_fullscreen(true);
-        }
         let _ = win.show();
-        if state.blocking {
-            let _ = win.set_focus();
-        }
+        let _ = win.unminimize();
+        let _ = win.set_focus();
     } else {
-        let _ = win.set_fullscreen(false);
         let _ = win.hide();
     }
-    let _ = app.emit("overlay", state);
+    let _ = app.emit("sleep-screen", state);
 }
 
 fn tick_sleep(app: &AppHandle, now: DateTime<Local>) {
@@ -490,9 +496,19 @@ fn tick_sleep(app: &AppHandle, now: DateTime<Local>) {
             state = sleep_state(&store, now);
             let _ = app.emit("sleep-changed", sleep_view(&store, now));
         }
-        let warn = state.phase == "warn" && !store.night.warned;
-        if warn {
-            store.night.warned = true;
+        let warn = match state.phase.as_str() {
+            "warn60" if !store.night.warned60 => {
+                store.night.warned60 = true;
+                Some(60)
+            }
+            "warn30" if !store.night.warned30 => {
+                store.night.warned30 = true;
+                store.night.warned60 = true;
+                Some(30)
+            }
+            _ => None,
+        };
+        if warn.is_some() {
             dirty = true;
         }
         if dirty {
@@ -500,19 +516,25 @@ fn tick_sleep(app: &AppHandle, now: DateTime<Local>) {
         }
         (state, warn)
     };
-    if warn {
-        notify(
+    match warn {
+        Some(60) => notify(
             app,
             "Daqui a 1 hora é hora de dormir",
             &format!("Meta de hoje: {}. Vai fechando as coisas.", state.target),
-        );
+        ),
+        Some(_) => notify(
+            app,
+            "Faltam 30 minutos pra dormir",
+            &format!("Às {} a tela de dormir aparece. Salva o que tiver aberto.", state.target),
+        ),
+        None => {}
     }
     let mut rt = st.rt.lock().unwrap();
-    let changed = rt.last_overlay.as_ref() != Some(&state);
-    // No bloqueio, reaplica a cada tique para ganhar o foco de volta se algo passar na frente.
+    let changed = rt.last_screen.as_ref() != Some(&state);
+    // No bloqueio, reaplica a cada tique para ficar por cima e com foco se algo passar na frente.
     if changed || state.blocking {
-        apply_overlay(app, &state);
-        rt.last_overlay = Some(state);
+        apply_screen(app, &state, changed);
+        rt.last_screen = Some(state);
     }
 }
 
@@ -530,9 +552,9 @@ fn sleep_view(store: &Store, now: DateTime<Local>) -> SleepView {
     }
 }
 
-/// Força o recálculo imediato da sobreposição (depois de adiar, dispensar ou mudar ajustes).
+/// Força o recálculo imediato da janela de dormir (depois de adiar, dispensar ou mudar ajustes).
 fn kick(app: &AppHandle) {
-    app.state::<AppState>().rt.lock().unwrap().last_overlay = None;
+    app.state::<AppState>().rt.lock().unwrap().last_screen = None;
     tick_sleep(app, Local::now());
 }
 
@@ -574,6 +596,18 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> 
     ] {
         parse_hm(v).ok_or(format!("{name} precisa ser HH:MM"))?;
     }
+    if !(1..=12).contains(&settings.bottles_goal) {
+        return Err("bottles_goal tem que ficar entre 1 e 12".into());
+    }
+    if !(100..=2000).contains(&settings.bottle_ml) {
+        return Err("bottle_ml tem que ficar entre 100 e 2000".into());
+    }
+    if !(1..=120).contains(&settings.step_minutes) {
+        return Err("step_minutes tem que ficar entre 1 e 120".into());
+    }
+    if !(1..=30).contains(&settings.step_every_days) {
+        return Err("step_every_days tem que ficar entre 1 e 30".into());
+    }
     if parse_hm(&settings.water_end) <= parse_hm(&settings.wake_time) {
         return Err("o fim da água tem que ser depois do horário de acordar".into());
     }
@@ -603,7 +637,7 @@ fn get_sleep(app: AppHandle) -> SleepView {
 }
 
 #[tauri::command]
-fn get_overlay(app: AppHandle) -> OverlayState {
+fn get_sleep_screen(app: AppHandle) -> SleepScreen {
     let store = app.state::<AppState>().store.lock().unwrap().clone();
     sleep_state(&store, Local::now())
 }
@@ -630,7 +664,7 @@ fn snooze_sleep(app: AppHandle) -> Result<SleepView, String> {
     Ok(get_sleep(app))
 }
 
-/// Tira a sobreposição por 5 min se a frase estiver certa. Ela volta até as 05:00.
+/// Tira a janela de dormir por 5 min se a frase estiver certa. Ela volta até as 05:00.
 #[tauri::command]
 fn dismiss_sleep(app: AppHandle, phrase: String) -> Result<SleepView, String> {
     let norm = phrase.trim().to_lowercase();
@@ -735,7 +769,7 @@ fn main() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(StateFlags::POSITION)
-                .with_denylist(&["overlay"])
+                .with_denylist(&["sleep"])
                 .build(),
         )
         .setup(|app| {
@@ -748,13 +782,14 @@ fn main() {
             }
             save_store(&handle, &store);
             let count = store.water.bottles.len();
+            let goal = store.settings.bottles_goal;
             app.manage(AppState { store: Mutex::new(store), rt: Mutex::new(Runtime::default()) });
 
             if let Some(w) = app.get_webview_window("main") {
                 keep_on_screen(&w);
             }
 
-            let drink = MenuItem::with_id(app, "drink", format!("Tomei uma garrafa ({count}/{GOAL})"), true, None::<&str>)?;
+            let drink = MenuItem::with_id(app, "drink", format!("Tomei uma garrafa ({count}/{goal})"), true, None::<&str>)?;
             let open = MenuItem::with_id(app, "show", "Abrir", true, None::<&str>)?;
             let update = MenuItem::with_id(app, "update", "Verificar atualizações", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -763,7 +798,7 @@ fn main() {
             app.manage(drink.clone());
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip(format!("Sossega — água {count}/{GOAL}"))
+                .tooltip(format!("Hábito — água {count}/{goal}"))
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
@@ -796,7 +831,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // O X / Alt+F4 escondem a janela principal; a sobreposição não fecha assim.
+                // O X / Alt+F4 escondem a janela principal; a de dormir não fecha assim.
                 api.prevent_close();
                 if window.label() == "main" {
                     let _ = window.hide();
@@ -810,7 +845,7 @@ fn main() {
             get_settings,
             set_settings,
             get_sleep,
-            get_overlay,
+            get_sleep_screen,
             snooze_sleep,
             dismiss_sleep,
             check_update,
@@ -851,6 +886,11 @@ mod tests {
         assert!(step_sleep(&mut s, now));
         assert_eq!(s.sleep_current_target, "00:45");
         assert!(!step_sleep(&mut s, now));
+        s.step_minutes = 30;
+        s.step_every_days = 1;
+        s.last_step_date = Some("2026-12-11".into());
+        assert!(step_sleep(&mut s, now));
+        assert_eq!(s.sleep_current_target, "00:15");
         s.sleep_current_target = "00:00".into();
         s.last_step_date = Some("2026-12-01".into());
         step_sleep(&mut s, now);
@@ -864,8 +904,8 @@ mod tests {
         let p = |store: &Store, dd: NaiveDate, h, m| sleep_state(store, at(dd, t(h, m))).phase;
         let next = d.succ_opt().unwrap();
         assert_eq!(p(&store, d, 23, 0), "idle");
-        assert_eq!(p(&store, next, 0, 10), "warn");
-        assert_eq!(p(&store, next, 0, 45), "dim");
+        assert_eq!(p(&store, next, 0, 10), "warn60");
+        assert_eq!(p(&store, next, 0, 45), "warn30");
         assert_eq!(p(&store, next, 1, 5), "block");
         assert_eq!(p(&store, next, 5, 1), "idle");
         store.night = Night {
@@ -875,5 +915,15 @@ mod tests {
         };
         assert_eq!(p(&store, next, 1, 8), "paused");
         assert_eq!(p(&store, next, 1, 11), "block");
+    }
+
+    #[test]
+    fn water_uses_settings() {
+        let mut store = Store::default();
+        store.settings.bottles_goal = 4;
+        store.settings.bottle_ml = 750;
+        store.water.bottles = vec![ts(Local::now())];
+        let v = water_view(&store, &Runtime::default());
+        assert_eq!((v.goal, v.bottle_ml, v.total_ml, v.remaining_ml), (4, 750, 750, 2250));
     }
 }

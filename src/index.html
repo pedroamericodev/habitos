@@ -2,29 +2,49 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Sossega</title>
+<title>Hábito</title>
 <style>
-  body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #222; }
-  button { font: inherit; padding: 6px 10px; margin: 2px; }
-  pre { font-size: 11px; white-space: pre-wrap; }
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #111113; color: #EDEDEF; }
+  button, input { font: inherit; padding: 6px 10px; margin: 2px; background: #1c1c1f; color: #EDEDEF; border: 1px solid #2c2c30; }
+  label { display: block; margin: 4px 0; }
+  input { width: 80px; }
+  pre { font-size: 11px; white-space: pre-wrap; opacity: .7; }
 </style>
 </head>
 <body>
-<!-- Tela provisória: só para testar o back-end. A interface de verdade vem do design. -->
-<h3>Sossega <button id="hide">esconder</button></h3>
+<!-- Tela provisória para testar o back-end. -->
+<h3>Hábito <button id="hide">esconder</button></h3>
 <p id="water">…</p>
 <button id="add">tomei uma garrafa</button>
 <button id="rm">desfazer</button>
+<h4>Ajustes</h4>
+<div id="form"></div>
+<button id="save">salvar</button> <span id="msg"></span>
 <pre id="sleep"></pre>
 <script>
   const { invoke } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
   const $ = (id) => document.getElementById(id);
+  const fields = ['wake_time', 'water_end', 'bottles_goal', 'bottle_ml', 'sleep_current_target', 'sleep_target_final', 'step_minutes', 'step_every_days'];
+  let settings = {};
   const showWater = (w) => {
     $('water').textContent = `${w.count}/${w.goal} garrafas · faltam ${w.remaining_ml} ml` +
       (w.next_reminder ? ` · próximo lembrete ${new Date(w.next_reminder).toLocaleTimeString().slice(0, 5)}` : '');
   };
   const showSleep = (s) => { $('sleep').textContent = JSON.stringify(s, null, 2); };
+  const showSettings = (s) => {
+    settings = s;
+    $('form').innerHTML = fields.map((f) => `<label>${f} <input id="f_${f}" value="${s[f]}"></label>`).join('');
+  };
+  $('save').onclick = () => {
+    const next = { ...settings };
+    for (const f of fields) {
+      const v = $('f_' + f).value.trim();
+      next[f] = typeof settings[f] === 'number' ? Number(v) : v;
+    }
+    invoke('set_settings', { settings: next }).then((s) => { showSettings(s); $('msg').textContent = 'salvo'; invoke('get_sleep').then(showSleep); },
+      (e) => { $('msg').textContent = e; });
+  };
   $('add').onclick = () => invoke('add_bottle').then(showWater);
   $('rm').onclick = () => invoke('remove_bottle').then(showWater);
   $('hide').onclick = () => invoke('hide_window');
@@ -32,6 +52,7 @@
   listen('sleep-changed', (e) => showSleep(e.payload));
   invoke('get_water').then(showWater);
   invoke('get_sleep').then(showSleep);
+  invoke('get_settings').then(showSettings);
 </script>
 </body>
 </html>

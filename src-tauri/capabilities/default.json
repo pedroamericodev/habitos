@@ -1,6 +1,9 @@
 {
   "identifier": "default",
-  "windows": ["main", "overlay"],
+  "windows": [
+    "main",
+    "sleep"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

@@ -1,15 +1,17 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Sossega",
+  "productName": "Hábito",
   "version": "0.1.0",
-  "identifier": "com.pedronly.sossega",
-  "build": { "frontendDist": "../src" },
+  "identifier": "com.pedronly.habito",
+  "build": {
+    "frontendDist": "../src"
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
         "label": "main",
-        "title": "Sossega",
+        "title": "Hábito",
         "url": "index.html",
         "width": 340,
         "height": 560,
@@ -20,34 +22,55 @@
         "visible": false
       },
       {
-        "label": "overlay",
-        "title": "Sossega - hora de dormir",
-        "url": "overlay.html",
+        "label": "sleep",
+        "title": "Hábito - hora de dormir",
+        "url": "sleep.html",
+        "width": 340,
+        "height": 560,
         "visible": false,
         "decorations": false,
-        "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,
-        "shadow": false,
-        "focus": false
+        "maximizable": false,
+        "minimizable": false,
+        "center": true,
+        "shadow": true,
+        "focus": true
       }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
     "publisher": "Pedronly",
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "createUpdaterArtifacts": true,
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
-    "windows": { "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico" } }
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    }
   },
   "plugins": {
     "updater": {
       "pubkey": "TODO_GERAR_COM_tauri_signer_generate",
-      "endpoints": ["https://github.com/pedroamericodev/sossega/releases/latest/download/latest.json"],
-      "windows": { "installMode": "passive" }
+      "endpoints": [
+        "https://github.com/pedroamericodev/habito/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }
