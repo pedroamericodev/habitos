@@ -1,10 +1,12 @@
 name: release
 
-# Publica uma versão quando uma tag v* é enviada (ex.: git tag v0.1.0 && git push origin v0.1.0).
+# Publica uma versão quando uma tag v* é enviada, ou manualmente em Actions > release > Run workflow.
+# A tag e a release usam a versão do tauri.conf.json (v__VERSION__).
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -34,8 +36,8 @@ jobs:
           # TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           # TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Hábito ${{ github.ref_name }}
+          tagName: v__VERSION__
+          releaseName: Hábito v__VERSION__
           releaseBody: Instalador para Windows. Baixe o arquivo .exe abaixo.
           releaseDraft: false
           prerelease: false
