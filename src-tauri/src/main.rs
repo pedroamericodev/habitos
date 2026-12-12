@@ -937,8 +937,21 @@ fn toggle(app: &AppHandle) {
     }
 }
 
+/// Log simples em %LOCALAPPDATA%\com.pedronly.habitos\habitos.log, para diagnosticar quando o app não sobe.
+fn log_line(msg: &str) {
+    use std::io::Write;
+    let base = std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
+    let dir = base.join("com.pedronly.habitos");
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join("habitos.log")) {
+        let _ = writeln!(f, "{} {}", Local::now().format("%Y-%m-%d %H:%M:%S"), msg);
+    }
+}
+
 fn main() {
-    tauri::Builder::default()
+    std::panic::set_hook(Box::new(|info| log_line(&format!("PANIC: {info}"))));
+    log_line(&format!("inicio v{}", env!("CARGO_PKG_VERSION")));
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_opener::init())
@@ -951,9 +964,11 @@ fn main() {
                 .build(),
         )
         .setup(|app| {
+            log_line("setup: comecou");
             let handle = app.handle().clone();
             let mut store = load_store(&handle);
             roll_water(&mut store, Local::now());
+            let first_run = !store.settings.autostart_initialized;
             if !store.settings.autostart_initialized {
                 let _ = handle.autolaunch().enable();
                 store.settings.autostart_initialized = true;
@@ -1009,6 +1024,10 @@ fn main() {
                 tick_sleep(&handle, now);
                 thread::sleep(StdDuration::from_secs(TICK_SECS));
             });
+            if first_run {
+                show(app.handle());
+            }
+            log_line("setup: terminou");
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1038,8 +1057,10 @@ fn main() {
             hide_window,
             quit
         ])
-        .run(tauri::generate_context!())
-        .expect("erro ao iniciar");
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        log_line(&format!("ERRO ao iniciar: {e}"));
+    }
 }
 
 #[cfg(test)]
